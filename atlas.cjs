@@ -1,12 +1,17 @@
 'use strict';
+const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { gunzipSync } = require('node:zlib');
+const { randomUUID } = require('node:crypto');
 const chrono = require('chrono-node');
 const nlp = require('compromise');
 const cities = require('all-the-cities');
 const { decodeHTML } = require('entities');
 
+const ES = 'http://127.0.0.1:9200';
+const ALIAS = 'reuters-atlas';
+const TOTAL = 21578;
 const UCI = 'https://archive.ics.uci.edu/ml/machine-learning-databases/reuters21578-mld/reuters21578.tar.gz';
 const FILES = Array.from({ length: 22 }, (_, n) => 'reut2-' + String(n).padStart(3, '0') + '.sgm');
 const MONTHS = 'JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC'.split(' ');
@@ -217,4 +222,131 @@ async function sourceFiles(input) {
   return files;
 }
 
-module.exports = { parseSGML, sourceFiles, searchWindow, timeMentions, enrich, makeGazetteer };
+const fields = {
+  id: { type: 'integer' },
+  title: { type: 'text', analyzer: 'english' },
+  body: { type: 'text', analyzer: 'english' },
+  rawDate: { type: 'keyword', index: false },
+  dateline: { type: 'keyword', index: false },
+  published: { type: 'date' },
+  mentioned: { type: 'date_range' },
+  placeKeys: { type: 'keyword' },
+  points: { type: 'geo_point' },
+  mentions: { type: 'object', enabled: false },
+  locations: { type: 'object', enabled: false }
+};
+
+async function es(endpoint, method = 'GET', data) {
+  const ndjson = typeof data === 'string';
+  let response;
+  try {
+    response = await fetch(ES + endpoint, {
+      method, signal: AbortSignal.timeout(60000),
+      headers: data === undefined ? {} : { 'Content-Type': ndjson ? 'application/x-ndjson' : 'application/json' },
+      body: data === undefined ? undefined : ndjson ? data : JSON.stringify(data)
+    });
+  } catch { throw new Error('Cannot reach Elasticsearch on 127.0.0.1:9200. Check Docker and try again.'); }
+  const result = await response.json();
+  if (!response.ok) throw new Error('Elasticsearch ' + response.status + ' — ' +
+    (result.error?.reason || result.error?.type || 'request failed'));
+  return result;
+}
+
+async function ingest(input) {
+  const cluster = await es('/');
+  if (!cluster.version?.number?.startsWith('8.')) throw new Error('Start Elasticsearch 8 first');
+  const files = await sourceFiles(input);
+  const docs = FILES.flatMap(file => [...parseSGML(files.get(file))]);
+  const ids = new Set(docs.map(d => d.id));
+  if (docs.length !== TOTAL || ids.size !== TOTAL ||
+      docs.some(d => !Number.isInteger(d.id) || d.id < 1 || d.id > TOTAL)) {
+    throw new Error('Corpus integrity check failed. Expected one record for every ID 1–21578');
+  }
+
+  const gazetteer = makeGazetteer(cities);
+  const index = ALIAS + '-' + randomUUID();
+  await es('/' + index, 'PUT', {
+    settings: { number_of_shards: 1, number_of_replicas: 0, refresh_interval: '-1' },
+    mappings: { dynamic: 'strict', properties: fields }
+  });
+  const coverage = { published: 0, mentioned: 0, place: 0, coordinates: 0, searchableText: 0 };
+  for (let i = 0; i < docs.length; i += 300) {
+    const lines = [];
+    for (const original of docs.slice(i, i + 300)) {
+      const doc = enrich(original, gazetteer);
+      coverage.published += Number(Boolean(doc.published));
+      coverage.mentioned += Number(doc.mentions.length > 0);
+      coverage.place += Number(doc.locations.length > 0);
+      coverage.coordinates += Number(doc.points.length > 0);
+      coverage.searchableText += Number(Boolean(doc.title || doc.body));
+      lines.push(JSON.stringify({ create: { _id: String(doc.id) } }), JSON.stringify(doc));
+    }
+    const result = await es('/' + index + '/_bulk', 'POST', lines.join('\n') + '\n');
+    if (result.errors) {
+      const error = result.items.find(({ create }) => create.error)?.create;
+      throw new Error('Bulk import failed for Reuters #' + error?._id + ' — ' + error?.error?.reason);
+    }
+    console.log('Indexed ' + Math.min(i + 300, TOTAL) + ' / ' + TOTAL);
+  }
+
+  await es('/' + index + '/_refresh', 'POST');
+  const count = await es('/' + index + '/_count');
+  assert.equal(count.count, TOTAL);
+  const aliased = await es('/_aliases', 'POST', {
+    actions: [
+      { remove: { index: ALIAS + '-*', alias: ALIAS, must_exist: false } },
+      { add: { index, alias: ALIAS } }
+    ]
+  });
+  assert.equal(aliased.acknowledged, true);
+  assert.equal((await es('/' + ALIAS + '/_count')).count, TOTAL);
+  console.log('Search index ready. Articles with each field:', coverage);
+}
+
+function query(args) {
+  const value = name => (args.get(name) || '').trim();
+  const keyword = value('q'), time = value('when'), where = value('where');
+  const mode = value('mode') || 'published';
+  const geo = ['lat', 'lon', 'km'].map(value);
+  const pageValue = value('page') || '1';
+  const page = Number(pageValue);
+  if (!/^[1-9]\d*$/.test(pageValue) || page > 500 ||
+      !['published', 'mentioned'].includes(mode) ||
+      keyword.length > 240 || time.length > 100 || where.length > 120) throw new Error('Invalid search parameters');
+  const must = keyword ? [{
+    multi_match: { query: keyword, fields: ['title^3', 'body'], operator: 'and' }
+  }] : [{ match_all: {} }];
+  const filter = [];
+  if (time) {
+    const window = searchWindow(time);
+    filter.push({ range: mode === 'published' ? { published: window } :
+      { mentioned: { ...window, relation: 'INTERSECTS' } } });
+  }
+  if (where) filter.push({ term: { placeKeys: placeKey(where) } });
+  if (geo.some(Boolean)) {
+    const [lat, lon, km] = geo.map(Number);
+    if (!geo.every(v => /^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(v)) ||
+        ![lat, lon, km].every(Number.isFinite) || Math.abs(lat) > 90 ||
+        Math.abs(lon) > 180 || km <= 0 || km > 20000) {
+      throw new Error('Enter valid latitude, longitude and a radius of 0–20,000 km');
+    }
+    filter.push({ geo_distance: { distance: km + 'km', points: { lat, lon } } });
+  }
+  return {
+    from: (page - 1) * 20, size: 20, track_total_hits: true,
+    query: { bool: { must, filter } },
+    sort: [{ _score: 'desc' }, { published: { order: 'desc', missing: '_last' } }, { id: 'asc' }],
+    _source: { excludes: ['placeKeys', 'points', 'mentioned'] }
+  };
+}
+
+module.exports = { parseSGML, sourceFiles, searchWindow, timeMentions, enrich, makeGazetteer, query };
+
+async function main() {
+    if (process.argv[2] === 'index') return ingest(process.argv[3]);
+    console.log('Usage: node atlas.cjs index [SGML folder or TAR.GZ]');
+}
+if (require.main === module) main().catch(error => {
+    console.error(error.message);
+    process.exitCode = 1;
+});
