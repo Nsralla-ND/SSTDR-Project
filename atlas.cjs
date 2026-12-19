@@ -2,6 +2,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
+const http = require('node:http');
 const { gunzipSync } = require('node:zlib');
 const { randomUUID } = require('node:crypto');
 const chrono = require('chrono-node');
@@ -340,13 +341,216 @@ function query(args) {
   };
 }
 
-module.exports = { parseSGML, sourceFiles, searchWindow, timeMentions, enrich, makeGazetteer, query };
+function browser() {
+  const elem = id => document.getElementById(id);
+  const form = elem('search'), results = elem('results'), status = elem('status');
+  const previous = elem('previous'), next = elem('next');
+  let page = 1, currentQuery = new URLSearchParams(), request;
+  function add(parent, tag, value) {
+    const element = document.createElement(tag);
+    element.textContent = value;
+    parent.append(element);
+    return element;
+  }
+  function article(doc) {
+    const row = add(results, 'article', '');
+    add(row, 'small', 'REUTERS #' + doc.id + ' · ' + (doc.rawDate || 'Date unavailable'));
+    add(row, 'h2', doc.title || 'Untitled dispatch');
+    if (doc.dateline) add(row, 'p', doc.dateline);
+    add(row, 'p', doc.body.length > 320 ? doc.body.slice(0, 320) + '…' : doc.body);
+    const details = add(row, 'details', '');
+    add(details, 'summary', 'Read article and extraction details');
+    add(details, 'h3', 'Article text');
+    add(details, 'p', doc.body || 'No body in this source record.').className = 'article-text';
+    add(details, 'h3', 'Time expressions');
+    const times = add(details, 'ul', '');
+    for (const m of doc.mentions) add(times, 'li', m.text + ' → ' + m.gte + ' to ' + m.lte);
+    if (!doc.mentions.length) add(details, 'p', 'No normalized time expressions detected.');
+    add(details, 'h3', 'Place evidence');
+    const places = add(details, 'ul', '');
+    for (const p of doc.locations) {
+      const point = p.point ? ' · ' + p.point.lat.toFixed(4) + ', ' + p.point.lon.toFixed(4) : '';
+      add(places, 'li', p.name + ' · ' + p.sources.join(', ') + point);
+    }
+    if (!doc.locations.length) add(details, 'p', 'No place names detected.');
+  }
+  async function search(wanted) {
+    request?.abort();
+    request = new AbortController();
+    const signal = request.signal;
+    previous.disabled = next.disabled = true;
+    status.textContent = 'Searching the archive…';
+    results.replaceChildren();
+    const params = new URLSearchParams(currentQuery);
+    params.set('page', String(wanted));
+    try {
+      const response = await fetch('/api/search?' + params, { signal });
+      const data = await response.json();
+      if (signal.aborted) return;
+      if (!response.ok) throw new Error(data.error);
+      page = wanted;
+      for (const doc of data.docs) article(doc);
+      status.textContent = data.total.toLocaleString() + ' matching articles' +
+        (data.total ? ' · Page ' + page : ' · Try broadening your filters') +
+        (data.total > 10000 ? ' · First 10,000 browsable' : '');
+      previous.disabled = page <= 1;
+      next.disabled = page >= 500 || page * 20 >= data.total;
+    } catch (error) {
+      if (!signal.aborted) status.textContent = error.message;
+    }
+  }
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    currentQuery = new URLSearchParams(new FormData(form));
+    search(1);
+  });
+  previous.addEventListener('click', () => search(page - 1));
+  next.addEventListener('click', () => search(page + 1));
+  elem('example').addEventListener('click', () => {
+    form.reset();
+    const values = { q: 'debt', when: '1987-02-26', where: 'New York',
+      lat: '40.7128', lon: '-74.0060', km: '25' };
+    for (const [field, value] of Object.entries(values)) form.elements.namedItem(field).value = value;
+    elem('radius').open = true;
+    form.requestSubmit();
+  });
+  search(1);
+}
+
+const HTML = `<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Reuters Atlas</title>
+<style>
+:root{color-scheme:light;--ink:#182c25;--green:#184d3a;--paper:#f5f2e9;--line:#c5cdbf}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+main{max-width:1100px;padding:32px clamp(16px,4vw,52px) 64px;margin:auto}
+.masthead{padding:26px 0 32px;border-top:5px solid var(--green)}
+h1{font:700 clamp(3rem,9vw,6.8rem)/.94 Georgia,serif;letter-spacing:-.07em;margin:0 0 14px}
+h2{font:700 25px/1.15 Georgia,serif;margin:8px 0}h3{font-size:1rem}p{margin:.5em 0}
+small{font-size:.8rem;letter-spacing:.06em}form{background:#fffdf6;border:1px solid var(--line);padding:20px}
+.filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:12px}
+label{display:grid;gap:4px;font-weight:600;font-size:.92rem}
+input,select,button{font:inherit;color:inherit;max-width:100%;padding:9px 11px;border:1px solid #7d8b81;border-radius:5px;background:white}
+input,select{width:100%;min-width:0}button{cursor:pointer;font-weight:650}button:disabled{opacity:.45;cursor:default}
+button[type=submit]{background:var(--green);color:white}.actions,nav{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+details{margin-top:14px}summary{cursor:pointer;color:var(--green);font-weight:650}details .filters{margin-top:9px}
+#status{font-weight:700;margin:24px 0 10px}article{border-top:1px solid var(--line);padding:18px 0}
+.article-text{white-space:pre-wrap}a{color:var(--green)}footer{margin-top:32px;font-size:.85rem}
+</style>
+<main>
+  <header class="masthead">
+    <h1>Reuters Atlas</h1>
+    <p>Search the Reuters-21578 newswire archive by topic, time, and place.</p>
+  </header>
+  <form id="search">
+    <div class="filters">
+      <label>What · Keywords<input name="q" maxlength="240" placeholder="e.g. debt"></label>
+      <label>When<input name="when" maxlength="100" placeholder="e.g. 1987-02-26"></label>
+      <label>Date to match<select name="mode"><option value="published">Publication date</option>
+      <option value="mentioned">Dates mentioned in the article</option></select></label>
+      <label>Where · Place name<input name="where" maxlength="120" placeholder="e.g. New York"></label>
+    </div>
+    <details id="radius"><summary>Filter by coordinates</summary>
+      <div class="filters">
+        <label>Latitude<input name="lat" inputmode="decimal" placeholder="40.7128"></label>
+        <label>Longitude<input name="lon" inputmode="decimal" placeholder="-74.0060"></label>
+        <label>Radius in km<input name="km" inputmode="decimal" placeholder="25"></label>
+      </div>
+      <p>Coordinates are approximate locations of places found in the article.</p>
+    </details>
+    <div class="actions"><button type="submit">Search archive</button>
+    <button type="button" id="example">Try the New York example</button></div>
+  </form>
+  <p id="status" role="status"></p>
+  <section id="results" aria-label="Search results"></section>
+  <nav aria-label="Results pages"><button id="previous" disabled>Previous</button>
+  <button id="next" disabled>Next</button></nav>
+  <footer>Yousef, Saad, and Nsralla · <a href="https://doi.org/10.24432/C52G6M">Reuters-21578, Distribution 1.0</a></footer>
+</main>
+` + '<script>(' + browser.toString() + ')();</script>';
+
+function serve() {
+  const server = http.createServer(async (req, res) => {
+    const url = new URL(req.url, 'http://localhost');
+    const send = (status, data) => {
+      res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify(data));
+    };
+    if (req.method !== 'GET') return send(405, { error: 'This route accepts GET requests' });
+    if (url.pathname === '/') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      return res.end(HTML);
+    }
+    if (url.pathname !== '/api/search') return send(404, { error: 'Page not found' });
+
+    let request;
+    try { request = query(url.searchParams); } catch (error) { return send(400, { error: error.message }); }
+    try {
+      const result = await es('/' + ALIAS + '/_search', 'POST', request);
+      if (result.timed_out || result._shards.failed) throw new Error('The search was incomplete. Try again.');
+      return send(200, { total: result.hits.total.value, docs: result.hits.hits.map(hit => hit._source) });
+    } catch (error) {
+      const reason = /Elasticsearch 404/.test(error.message) ?
+        'The search index is missing. Run node atlas.cjs index first.' : error.message;
+      return send(503, { error: reason });
+    }
+  });
+  server.on('error', error => { console.error(error.message); process.exitCode = 1; });
+  server.listen(8080, '127.0.0.1', () => console.log('Open http://127.0.0.1:8080'));
+}
+
+function unitTests() {
+  const source = '<REUTERS NEWID="7"><DATE>26-FEB-1987 15:01:01.79</DATE>' +
+    '<PLACES><D>usa</D></PLACES><TEXT><TITLE>Crude &amp; gas</TITLE>' +
+    '<DATELINE>NEW YORK, Feb 26 -</DATELINE><BODY>The vote was yesterday.&#3;</BODY></TEXT></REUTERS>';
+  const [doc] = [...parseSGML(source)];
+  assert.equal(doc.id, 7);
+  assert.equal(doc.title, 'Crude & gas');
+  assert.equal(doc.body, 'The vote was yesterday.');
+  assert.equal(doc.published, '1987-02-26T15:01:01.790Z');
+  assert.equal(publication('31-FEB-1987 15:01:01'), null);
+  const enriched = enrich(doc, makeGazetteer(cities));
+  assert.ok(enriched.mentions.some(m => m.text === 'yesterday' && m.gte.startsWith('1987-02-25')));
+  assert.ok(enriched.placeKeys.includes('united states') && enriched.placeKeys.includes('new york'));
+  assert.ok(enriched.points.some(p => Math.abs(p.lat - 40.71) < 0.1 && Math.abs(p.lon + 74) < 0.15));
+  assert.equal(searchWindow('February 1988').lte, '1988-02-29T23:59:59.999Z');
+  assert.throws(() => searchWindow('1987-02-30'));
+  assert.throws(() => searchWindow('1987-04-01..1987-03-31'));
+  assert.throws(() => query(new URLSearchParams('lat=91&lon=0&km=25')));
+  assert.throws(() => query(new URLSearchParams('lat=0&lon=0')));
+  const combined = query(new URLSearchParams('q=debt&when=1987-02-26&where=New+York&lat=40.7&lon=-74&km=25'));
+  assert.equal(combined.query.bool.filter.length, 3);
+  const mentioned = query(new URLSearchParams('when=1987-02&mode=mentioned'));
+  assert.equal(mentioned.query.bool.filter[0].range.mentioned.relation, 'INTERSECTS');
+  console.log('Unit checks passed.');
+}
+
+async function verify() {
+  unitTests();
+  assert.equal((await es('/' + ALIAS + '/_count')).count, TOTAL);
+  const cases = [
+    [26, 'q=debt&when=1987-02-26&where=New+York&lat=40.7128&lon=-74.0060&km=25', 1],
+    [26, 'q=debt&when=1987-02-27&where=New+York', 0],
+    [26, 'q=debt&lat=35.68&lon=139.69&km=1', 0],
+    [1, 'q=cocoa&where=Salvador&when=1987-02-22&mode=mentioned', 1],
+    [1, 'q=cocoa&where=Salvador&when=1987-02-22&mode=published', 0]
+  ];
+  for (const [id, args, expected] of cases) {
+    const request = query(new URLSearchParams(args));
+    request.query.bool.filter.push({ term: { id } });
+    const result = await es('/' + ALIAS + '/_search', 'POST', request);
+    assert.equal(result.hits.total.value, expected, 'Reuters #' + id + ' with ' + args);
+  }
+  console.log('Live Elasticsearch checks passed on 21,578 articles.');
+}
 
 async function main() {
-    if (process.argv[2] === 'index') return ingest(process.argv[3]);
-    console.log('Usage: node atlas.cjs index [SGML folder or TAR.GZ]');
+  switch (process.argv[2]) {
+    case 'index': return ingest(process.argv[3]);
+    case 'serve': return serve();
+    case 'test': return unitTests();
+    case 'verify': return verify();
+    default: console.log('Usage: node atlas.cjs index [SGML folder or TAR.GZ] | serve | test | verify');
+  }
 }
-if (require.main === module) main().catch(error => {
-    console.error(error.message);
-    process.exitCode = 1;
-});
+if (require.main === module) main().catch(error => { console.error(error.message); process.exitCode = 1; });
