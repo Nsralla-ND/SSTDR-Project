@@ -1,0 +1,23 @@
+{
+  "settings": {
+    "number_of_shards": 1,
+    "number_of_replicas": 0,
+    "refresh_interval": "-1"
+  },
+  "mappings": {
+    "dynamic": "strict",
+    "properties": {
+      "id": { "type": "integer" },
+      "title": { "type": "text", "analyzer": "english" },
+      "body": { "type": "text", "analyzer": "english" },
+      "rawDate": { "type": "keyword", "index": false },
+      "dateline": { "type": "keyword", "index": false },
+      "published": { "type": "date" },
+      "mentioned": { "type": "date_range" },
+      "placeKeys": { "type": "keyword" },
+      "points": { "type": "geo_point" },
+      "mentions": { "type": "object", "enabled": false },
+      "locations": { "type": "object", "enabled": false }
+    }
+  }
+}

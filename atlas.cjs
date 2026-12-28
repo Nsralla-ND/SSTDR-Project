@@ -9,6 +9,7 @@ const chrono = require('chrono-node');
 const nlp = require('compromise');
 const cities = require('all-the-cities');
 const { decodeHTML } = require('entities');
+const indexDefinition = require('./elasticsearch-index.json');
 
 const ES = 'http://127.0.0.1:9200';
 const ALIAS = 'reuters-atlas';
@@ -223,20 +224,6 @@ async function sourceFiles(input) {
   return files;
 }
 
-const fields = {
-  id: { type: 'integer' },
-  title: { type: 'text', analyzer: 'english' },
-  body: { type: 'text', analyzer: 'english' },
-  rawDate: { type: 'keyword', index: false },
-  dateline: { type: 'keyword', index: false },
-  published: { type: 'date' },
-  mentioned: { type: 'date_range' },
-  placeKeys: { type: 'keyword' },
-  points: { type: 'geo_point' },
-  mentions: { type: 'object', enabled: false },
-  locations: { type: 'object', enabled: false }
-};
-
 async function es(endpoint, method = 'GET', data) {
   const ndjson = typeof data === 'string';
   let response;
@@ -246,7 +233,7 @@ async function es(endpoint, method = 'GET', data) {
       headers: data === undefined ? {} : { 'Content-Type': ndjson ? 'application/x-ndjson' : 'application/json' },
       body: data === undefined ? undefined : ndjson ? data : JSON.stringify(data)
     });
-  } catch { throw new Error('Cannot reach Elasticsearch on 127.0.0.1:9200. Check Docker and try again.'); }
+  } catch { throw new Error('Elasticsearch is unavailable at http://127.0.0.1:9200. Check that it is running and ready.'); }
   const result = await response.json();
   if (!response.ok) throw new Error('Elasticsearch ' + response.status + ' — ' +
     (result.error?.reason || result.error?.type || 'request failed'));
@@ -266,10 +253,7 @@ async function ingest(input) {
 
   const gazetteer = makeGazetteer(cities);
   const index = ALIAS + '-' + randomUUID();
-  await es('/' + index, 'PUT', {
-    settings: { number_of_shards: 1, number_of_replicas: 0, refresh_interval: '-1' },
-    mappings: { dynamic: 'strict', properties: fields }
-  });
+  await es('/' + index, 'PUT', indexDefinition);
   const coverage = { published: 0, mentioned: 0, place: 0, coordinates: 0, searchableText: 0 };
   for (let i = 0; i < docs.length; i += 300) {
     const lines = [];

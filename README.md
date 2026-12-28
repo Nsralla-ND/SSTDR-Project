@@ -1,47 +1,53 @@
 # Reuters Atlas
 
-**Yousef, Saed, and Nsralla**
+Reuters Atlas is our Information Retrieval project. It searches the Reuters-21578 newswire archive by keyword, date and place.
 
-Reuters Atlas searches the 1987 Reuters-21578 newswire collection by keywords, time, and location. It combines these criteria in one Elasticsearch query and displays the evidence extracted from each article.
+Yousef, Saed and Nsralla
 
-## Run on Windows
+## Rebuild the index
 
-Use Node.js 22 or later and Elasticsearch 8.x. For the native setup used in the project demonstration, use matching Elasticsearch and Kibana 8.19.17 Windows ZIPs. Kibana is optional for running the search interface.
+Install Node.js 22 or later and Docker with Compose. Run these commands from the repository root.
 
-1. In the Elasticsearch installation folder, run the following as one PowerShell line and keep the window open.
+```sh
+docker compose up -d --wait
+npm ci
+node atlas.cjs test
+```
 
-       .\bin\elasticsearch.bat --% -Ecluster.name=reuters-atlas -Ediscovery.type=single-node -Enetwork.host=127.0.0.1 -Ehttp.port=9200 -Expack.security.enabled=false
+Download the [Reuters-21578 archive from UCI](https://archive.ics.uci.edu/ml/machine-learning-databases/reuters21578-mld/reuters21578.tar.gz). Extract it into a folder named `reuters21578` in the repository root. The folder should directly contain all 22 files, from `reut2-000.sgm` through `reut2-021.sgm`.
 
-   The address is loopback only. For the classroom instance, Reuters Atlas connects over local HTTP.
+```sh
+node atlas.cjs index ./reuters21578
+node atlas.cjs verify
+node atlas.cjs serve
+```
 
-2. Open a second PowerShell window in the folder containing atlas.cjs and install dependencies. Use npm.cmd ci when a lock file is present.
+You can also run `node atlas.cjs index /path/to/reuters21578.tar.gz` or omit the path to download the archive during indexing. The build reads the [index settings and mapping](elasticsearch-index.json) and should finish with 21,578 articles. Once it finishes, `verify` checks the document count and five searches. Later, start Elasticsearch and run `node atlas.cjs serve` to reuse the existing index.
 
-       npm.cmd install
-       node atlas.cjs test
+Open [Reuters Atlas](http://127.0.0.1:8080). Elasticsearch is available locally at [port 9200](http://127.0.0.1:9200).
 
-3. If this is a fresh Elasticsearch installation, index the archive. The default source is the original Reuters collection at UCI. A local .tar.gz or a folder containing the 22 SGML files can be supplied after the index command.
+### Windows without Docker
 
-       node atlas.cjs index
-       node atlas.cjs verify
-       node atlas.cjs serve
+Download the Elasticsearch 8.19.17 Windows ZIP. From the extracted Elasticsearch folder, run this line in PowerShell and leave that window open.
 
-4. Open [Reuters Atlas](http://127.0.0.1:8080/). If using the previously initialized Elasticsearch data directory, skip the index command and start with verify.
+```powershell
+.\bin\elasticsearch.bat --% -Ecluster.name=reuters-atlas -Ediscovery.type=single-node -Enetwork.host=127.0.0.1 -Ehttp.port=9200 -Expack.security.enabled=false
+```
 
-## Verify the demo
+Once port 9200 responds, return to the repository in a second terminal. Run the same setup above starting at `npm ci`. Use `npm.cmd ci` if PowerShell blocks the npm script.
 
-- Verify expects exactly 21,578 articles and runs five known-answer searches, including expected exclusions.
-- The New York example combines debt, 1987-02-26, New York and a 25 km radius. Reuters article #26 is a known match.
-- Compare publication and mention searches with cocoa, Salvador, and 1987-02-22. Reuters article #1 mentions February 22 and was published February 26.
-- In Kibana Dev Tools, run GET reuters-atlas/_count to show the live document count.
-- Indexing coverage counts report how many articles have each field. A place may remain searchable by name without any coordinates.
+## Try two searches
 
-## Thirty-minute discussion
+- **New York debt.** Click **Try the New York example**. It searches for `debt` on February 26, 1987, in New York with a 25 km radius. Open Reuters article #26 to see its place evidence.
+- **Cocoa in Salvador.** Clear the radius fields and search for `cocoa`, place `Salvador`, and date `1987-02-22`. Article #1 appears under **Dates mentioned in the article**. Switch to **Publication date** and it drops out because Reuters published it on February 26.
 
-| Time | Presenter | Topic |
-|---|---|---|
-| 0–10 min | Yousef | Reuters SGML, NEWID, ingestion, index mapping and corpus count. |
-| 10–20 min | Saed | Relative dates, publication and mention modes, and Boolean query filters. |
-| 20–27 min | Nsralla | Place provenance, city coordinates, the search interface, and the live demo. |
-| 27–30 min | All three | Verification results, limitations, and questions. |
+![New York debt search showing Reuters article 26 as the first result](docs/new-york-demo.png)
 
-Corpus citation: [Reuters-21578 Text Categorization Collection, UCI Machine Learning Repository](https://doi.org/10.24432/C52G6M).
+## Submission files
+
+- [Elasticsearch mapping and settings](elasticsearch-index.json)
+- [Project report](docs/Reuters-Atlas-Report.pdf)
+- [Presentation slides](docs/Reuters-Atlas-Presentation.pptx)
+- [Live demo steps](docs/live-demo.md)
+
+Corpus: [Reuters-21578 Text Categorization Collection, UCI Machine Learning Repository](https://doi.org/10.24432/C52G6M).
