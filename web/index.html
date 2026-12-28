@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Reuters Atlas</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --background: #f2f3f8;
+      --surface: #fff;
+      --ink: #171938;
+      --muted: #545875;
+      --border: #dce0ec;
+      --accent: #4039ae;
+      --accent-dark: #302983;
+      --accent-light: #eeedff;
+      --heading: #1e1b47;
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    body { margin: 0; color: var(--ink); background: var(--background); font: 15px/1.55 "Segoe UI", system-ui, sans-serif; }
+    h1, h2, h3, p { margin: 0; }
+    a { color: var(--accent-dark); text-underline-offset: .2em; }
+    button, input, select { font: inherit; }
+    button, select, summary { cursor: pointer; }
+    button:disabled { cursor: default; opacity: .48; }
+    :focus-visible { outline: 3px solid #7164ec; outline-offset: 3px; }
+    .wrap { width: min(100% - 64px, 1240px); margin-inline: auto; }
+    .site-bar { background: #fff; border-bottom: 1px solid var(--border); }
+    .site-bar .wrap { min-height: 62px; display: flex; justify-content: space-between; align-items: center; gap: 20px; }
+    .brand { display: inline-flex; gap: 11px; align-items: center; color: var(--ink); text-decoration: none; font-weight: 750; }
+    .brand-mark { display: grid; place-items: center; width: 33px; height: 33px; border-radius: 9px; background: var(--accent); color: white; font-size: 20px; }
+    .site-source { font-weight: 650; font-size: 13px; text-decoration: none; }
+    .hero { position: relative; isolation: isolate; overflow: hidden; margin: 24px 0; padding: clamp(26px, 3.2vw, 45px); border-radius: 20px; background: #201c47; color: white; }
+    .hero::before { content: ""; position: absolute; z-index: -1; inset: 0; background: linear-gradient(90deg, #1c1a40 20%, transparent), radial-gradient(ellipse at 87% 90%, #5b49ac 0, #362c6c 39%, transparent 72%); }
+    .hero::after { content: ""; position: absolute; z-index: -1; right: -52px; top: -166px; width: 520px; height: 520px; border-radius: 50%; background: repeating-radial-gradient(circle, transparent 0 18px, #b6a7ff38 19px 20px, transparent 21px 31px); transform: rotate(-24deg) scaleX(.8); }
+    .hero h1 { max-width: 850px; font-size: clamp(2.05rem, 4.5vw, 4rem); font-weight: 730; line-height: 1.04; letter-spacing: -.055em; }
+    .hero p { margin-top: 12px; color: #e5dfff; font-size: clamp(.92rem, 1.7vw, 1.08rem); }
+    .examples { display: flex; flex-wrap: wrap; gap: 9px; margin-top: 22px; }
+    .examples button { border: 1px solid #a599d7; background: #373064; color: #fff; border-radius: 7px; padding: 7px 11px; font-weight: 650; font-size: .85rem; }
+    .examples button:hover { background: #524689; }
+    .workspace { display: grid; grid-template-columns: minmax(270px, 320px) minmax(0, 1fr); gap: 24px; align-items: start; }
+    .filters { background: var(--surface); border: 1px solid var(--border); border-radius: 15px; padding: 21px; }
+    .filter-header { margin-bottom: 16px; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+    .filter-header h2, .results-head h2 { font-size: 1.13rem; letter-spacing: -.022em; color: var(--heading); }
+    .text-button { color: var(--accent-dark); border: 0; background: transparent; padding: 3px; font-size: .83rem; font-weight: 680; }
+    .text-button:hover { text-decoration: underline; }
+    .field-stack { display: grid; gap: 12px; }
+    label { display: grid; gap: 4px; min-width: 0; color: var(--ink); font-size: .84rem; font-weight: 650; }
+    input, select { min-width: 0; width: 100%; color: var(--ink); background: #fbfbfe; border: 1px solid #ccd1e2; border-radius: 7px; padding: 9px; font-size: .89rem; }
+    input::placeholder { color: #626682; opacity: 1; }
+    .radius { margin: 15px 0; padding: 10px 0 0; border-top: 1px solid var(--border); }
+    summary { color: var(--accent-dark); font-weight: 680; font-size: .86rem; }
+    .radius .field-stack { margin-top: 12px; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+    .radius .field-stack label:last-child { grid-column: 1 / -1; }
+    .field-note { margin-top: 7px; color: var(--muted); font-size: .77rem; font-weight: 400; overflow-wrap: anywhere; }
+    .primary { width: 100%; border: 1px solid var(--accent); border-radius: 8px; padding: 10px 13px; background: var(--accent); color: white; font-weight: 700; }
+    .primary:hover { background: var(--accent-dark); }
+    .results-head { min-height: 52px; display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; column-gap: 15px; row-gap: 3px; padding: 8px 0 10px; }
+    #status { font-size: .88rem; color: var(--muted); }
+    #status.error { color: #8c2638; }
+    #results { display: grid; gap: 12px; }
+    article { min-width: 0; overflow-wrap: anywhere; background: var(--surface); border: 1px solid var(--border); border-radius: 13px; padding: clamp(16px, 2.3vw, 24px); }
+    .article-meta { display: flex; gap: 9px 12px; align-items: center; flex-wrap: wrap; color: var(--muted); }
+    .article-id { background: var(--accent-light); color: var(--accent-dark); padding: 2px 8px; border-radius: 5px; font-weight: 750; font-size: .76rem; }
+    .article-date { font-size: .79rem; }
+    article h3 { color: var(--heading); margin-top: 12px; font-weight: 730; font-size: clamp(1.11rem, 2.05vw, 1.5rem); line-height: 1.23; letter-spacing: -.025em; }
+    .dateline { margin-top: 5px; color: var(--muted); font-size: .8rem; font-weight: 650; }
+    .teaser { margin-top: 9px; }
+    .article-details { margin-top: 13px; padding-top: 11px; border-top: 1px solid var(--border); }
+    .article-details h4 { margin: 14px 0 5px; font-size: .93rem; }
+    .article-details ul { padding-left: 20px; margin: 6px 0 0; }
+    .article-text { white-space: pre-wrap; }
+    .state-message { padding: 30px 24px; color: var(--muted); background: var(--surface); border: 1px dashed #c3cae1; border-radius: 13px; }
+    nav { display: flex; justify-content: flex-end; gap: 9px; margin-top: 16px; }
+    nav[hidden] { display: none; }
+    nav button { border: 1px solid #c5cbe0; border-radius: 7px; background: #fff; padding: 6px 14px; color: var(--accent-dark); font-weight: 650; }
+    nav button:not(:disabled):hover { background: var(--accent-light); }
+    footer { margin-top: 36px; border-top: 1px solid var(--border); background: var(--surface); color: var(--muted); font-size: .86rem; }
+    footer .wrap { display: flex; align-items: center; justify-content: space-between; gap: 6px 20px; flex-wrap: wrap; padding: 20px 0; }
+    footer strong { color: var(--ink); }
+    @media (max-width: 780px) {
+      .wrap { width: calc(100% - 32px); }
+      .workspace { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+      .hero { margin: 16px 0; }
+      .hero::after { right: -260px; opacity: .7; }
+      nav { justify-content: flex-start; }
+    }
+    @media (min-width: 520px) and (max-width: 780px) {
+      .filters > .field-stack { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+  </style>
+</head>
+<body>
+  <header class="site-bar">
+    <div class="wrap">
+      <a class="brand" href="/"><span class="brand-mark" aria-hidden="true">↗</span> Reuters Atlas</a>
+      <a class="site-source" href="https://doi.org/10.24432/C52G6M">Reuters-21578 dataset</a>
+    </div>
+  </header>
+  <main class="wrap">
+    <header class="hero">
+      <h1>Search the Reuters archive</h1>
+      <p>Explore 21,578 news stories by keyword, date, and place.</p>
+      <div class="examples" aria-label="Example searches">
+        <button type="button" id="example">Try the New York example</button>
+        <button type="button" id="cocoa-example">Try the Salvador example</button>
+      </div>
+    </header>
+    <div class="workspace">
+      <form id="search" class="filters" aria-labelledby="filter-title">
+        <div class="filter-header">
+          <h2 id="filter-title">Search filters</h2>
+          <button class="text-button" type="button" id="clear-filters">Clear filters</button>
+        </div>
+        <div class="field-stack">
+          <label>Keywords<input name="q" maxlength="240" placeholder="e.g. oil prices"></label>
+          <label>Place name<input name="where" maxlength="120" placeholder="e.g. New York"></label>
+          <label>Date or date range
+            <input name="when" maxlength="100" placeholder="e.g. 1987-02" aria-describedby="date-hint">
+            <span id="date-hint" class="field-note">For a range, use 1987-02-01..1987-02-28.</span>
+          </label>
+          <label>Date to match
+            <select name="mode">
+              <option value="published">Publication date</option>
+              <option value="mentioned">Dates mentioned in the article</option>
+            </select>
+          </label>
+        </div>
+        <details id="radius" class="radius">
+          <summary>Filter by coordinates</summary>
+          <div class="field-stack">
+            <label>Latitude<input name="lat" inputmode="decimal" placeholder="40.7128"></label>
+            <label>Longitude<input name="lon" inputmode="decimal" placeholder="-74.0060"></label>
+            <label>Radius in km<input name="km" inputmode="decimal" placeholder="25"></label>
+          </div>
+          <p class="field-note">The radius matches approximate city locations extracted from the articles.</p>
+        </details>
+        <button type="submit" class="primary">Search archive</button>
+      </form>
+      <section class="result-column" aria-labelledby="results-title">
+        <div class="results-head">
+          <h2 id="results-title" tabindex="-1">Search results</h2>
+          <p id="status" role="status" aria-atomic="true"></p>
+        </div>
+        <div id="results"></div>
+        <nav id="pagination" aria-label="Results pages" hidden>
+          <button id="previous" type="button" disabled>Previous</button>
+          <button id="next" type="button" disabled>Next</button>
+        </nav>
+      </section>
+    </div>
+  </main>
+  <footer>
+    <div class="wrap">
+      <strong>Yousef, Saed, and Nsralla</strong>
+      <span>Information Retrieval project</span>
+    </div>
+  </footer>
+  <!-- app-script -->
+</body>
+</html>

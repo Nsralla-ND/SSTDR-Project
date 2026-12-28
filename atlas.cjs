@@ -328,41 +328,65 @@ function query(args) {
 function browser() {
   const elem = id => document.getElementById(id);
   const form = elem('search'), results = elem('results'), status = elem('status');
-  const previous = elem('previous'), next = elem('next');
+  const previous = elem('previous'), next = elem('next'), pagination = elem('pagination');
+  const radius = elem('radius');
+  const examples = new Map([
+    ['new-york', { q: 'debt', when: '1987-02-26', where: 'New York',
+      lat: '40.7128', lon: '-74.0060', km: '25' }],
+    ['salvador', { q: 'cocoa', when: '1987-02-22', where: 'Salvador', mode: 'mentioned' }]
+  ]);
   let page = 1, currentQuery = new URLSearchParams(), request;
-  function add(parent, tag, value) {
+
+  function add(parent, tag, value, className) {
     const element = document.createElement(tag);
     element.textContent = value;
+    if (className) element.className = className;
     parent.append(element);
     return element;
   }
+
   function article(doc) {
     const row = add(results, 'article', '');
-    add(row, 'small', 'REUTERS #' + doc.id + ' · ' + (doc.rawDate || 'Date unavailable'));
-    add(row, 'h2', doc.title || 'Untitled dispatch');
-    if (doc.dateline) add(row, 'p', doc.dateline);
-    add(row, 'p', doc.body.length > 320 ? doc.body.slice(0, 320) + '…' : doc.body);
-    const details = add(row, 'details', '');
-    add(details, 'summary', 'Read article and extraction details');
-    add(details, 'h3', 'Article text');
-    add(details, 'p', doc.body || 'No body in this source record.').className = 'article-text';
-    add(details, 'h3', 'Time expressions');
-    const times = add(details, 'ul', '');
-    for (const m of doc.mentions) add(times, 'li', m.text + ' → ' + m.gte + ' to ' + m.lte);
-    if (!doc.mentions.length) add(details, 'p', 'No normalized time expressions detected.');
-    add(details, 'h3', 'Place evidence');
-    const places = add(details, 'ul', '');
-    for (const p of doc.locations) {
-      const point = p.point ? ' · ' + p.point.lat.toFixed(4) + ', ' + p.point.lon.toFixed(4) : '';
-      add(places, 'li', p.name + ' · ' + p.sources.join(', ') + point);
+    const meta = add(row, 'div', '', 'article-meta');
+    add(meta, 'span', 'Reuters #' + doc.id, 'article-id');
+    add(meta, 'span', doc.rawDate || 'Date unavailable', 'article-date');
+    add(row, 'h3', doc.title || 'Untitled dispatch');
+    if (doc.dateline) add(row, 'p', doc.dateline, 'dateline');
+    if (doc.body) {
+      const teaser = doc.body.length > 320 ? doc.body.slice(0, 320) + '…' : doc.body;
+      add(row, 'p', teaser, 'teaser');
     }
-    if (!doc.locations.length) add(details, 'p', 'No place names detected.');
+
+    const details = add(row, 'details', '', 'article-details');
+    add(details, 'summary', 'Read article and extraction details');
+    add(details, 'h4', 'Article text');
+    add(details, 'p', doc.body || 'No body in this source record.', 'article-text');
+    add(details, 'h4', 'Time expressions');
+    if (doc.mentions.length) {
+      const times = add(details, 'ul', '');
+      for (const m of doc.mentions) add(times, 'li', m.text + ' → ' + m.gte + ' to ' + m.lte);
+    } else {
+      add(details, 'p', 'No normalized time expressions detected.');
+    }
+    add(details, 'h4', 'Place evidence');
+    if (doc.locations.length) {
+      const places = add(details, 'ul', '');
+      for (const p of doc.locations) {
+        const point = p.point ? ' · ' + p.point.lat.toFixed(4) + ', ' + p.point.lon.toFixed(4) : '';
+        add(places, 'li', p.name + ' · ' + p.sources.join(', ') + point);
+      }
+    } else {
+      add(details, 'p', 'No place names detected.');
+    }
   }
+
   async function search(wanted) {
     request?.abort();
     request = new AbortController();
     const signal = request.signal;
     previous.disabled = next.disabled = true;
+    results.setAttribute('aria-busy', 'true');
+    status.classList.remove('error');
     status.textContent = 'Searching the archive…';
     results.replaceChildren();
     const params = new URLSearchParams(currentQuery);
@@ -374,86 +398,55 @@ function browser() {
       if (!response.ok) throw new Error(data.error);
       page = wanted;
       for (const doc of data.docs) article(doc);
-      status.textContent = data.total.toLocaleString() + ' matching articles' +
-        (data.total ? ' · Page ' + page : ' · Try broadening your filters') +
+      if (!data.total) add(results, 'p', 'Try a broader date range or remove a filter.', 'state-message');
+      const count = data.total === 1 ? '1 matching article' : data.total.toLocaleString() + ' matching articles';
+      status.textContent = count + (data.total > 20 ? ' · Page ' + page : '') +
         (data.total > 10000 ? ' · First 10,000 browsable' : '');
+      pagination.hidden = data.total <= 20;
       previous.disabled = page <= 1;
       next.disabled = page >= 500 || page * 20 >= data.total;
     } catch (error) {
-      if (!signal.aborted) status.textContent = error.message;
+      if (!signal.aborted) {
+        pagination.hidden = true;
+        status.classList.add('error');
+        status.textContent = error.message;
+      }
+    } finally {
+      if (!signal.aborted) results.setAttribute('aria-busy', 'false');
     }
   }
+
+  function goToPage(wanted) {
+    search(wanted);
+    elem('results-title').focus();
+  }
+
+  function runExample(values) {
+    form.reset();
+    for (const [field, value] of Object.entries(values)) form.elements.namedItem(field).value = value;
+    radius.open = Boolean(values.km);
+    form.requestSubmit();
+  }
+
   form.addEventListener('submit', event => {
     event.preventDefault();
     currentQuery = new URLSearchParams(new FormData(form));
     search(1);
   });
-  previous.addEventListener('click', () => search(page - 1));
-  next.addEventListener('click', () => search(page + 1));
-  elem('example').addEventListener('click', () => {
-    form.reset();
-    const values = { q: 'debt', when: '1987-02-26', where: 'New York',
-      lat: '40.7128', lon: '-74.0060', km: '25' };
-    for (const [field, value] of Object.entries(values)) form.elements.namedItem(field).value = value;
-    elem('radius').open = true;
-    form.requestSubmit();
-  });
-  search(1);
+  elem('clear-filters').addEventListener('click', () => runExample({}));
+  previous.addEventListener('click', () => goToPage(page - 1));
+  next.addEventListener('click', () => goToPage(page + 1));
+  elem('example').addEventListener('click', () => runExample(examples.get('new-york')));
+  elem('cocoa-example').addEventListener('click', () => runExample(examples.get('salvador')));
+
+  const initialExample = examples.get(new URLSearchParams(window.location.search).get('example'));
+  if (initialExample) runExample(initialExample);
+  else search(1);
 }
 
-const HTML = `<!doctype html>
-<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Reuters Atlas</title>
-<style>
-:root{color-scheme:light;--ink:#182c25;--green:#184d3a;--paper:#f5f2e9;--line:#c5cdbf}
-*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
-main{max-width:1100px;padding:32px clamp(16px,4vw,52px) 64px;margin:auto}
-.masthead{padding:26px 0 32px;border-top:5px solid var(--green)}
-h1{font:700 clamp(3rem,9vw,6.8rem)/.94 Georgia,serif;letter-spacing:-.07em;margin:0 0 14px}
-h2{font:700 25px/1.15 Georgia,serif;margin:8px 0}h3{font-size:1rem}p{margin:.5em 0}
-small{font-size:.8rem;letter-spacing:.06em}form{background:#fffdf6;border:1px solid var(--line);padding:20px}
-.filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:12px}
-label{display:grid;gap:4px;font-weight:600;font-size:.92rem}
-input,select,button{font:inherit;color:inherit;max-width:100%;padding:9px 11px;border:1px solid #7d8b81;border-radius:5px;background:white}
-input,select{width:100%;min-width:0}button{cursor:pointer;font-weight:650}button:disabled{opacity:.45;cursor:default}
-button[type=submit]{background:var(--green);color:white}.actions,nav{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
-details{margin-top:14px}summary{cursor:pointer;color:var(--green);font-weight:650}details .filters{margin-top:9px}
-#status{font-weight:700;margin:24px 0 10px}article{border-top:1px solid var(--line);padding:18px 0}
-.article-text{white-space:pre-wrap}a{color:var(--green)}footer{margin-top:32px;font-size:.85rem}
-</style>
-<main>
-  <header class="masthead">
-    <h1>Reuters Atlas</h1>
-    <p>Search the Reuters-21578 newswire archive by topic, time, and place.</p>
-  </header>
-  <form id="search">
-    <div class="filters">
-      <label>What · Keywords<input name="q" maxlength="240" placeholder="e.g. debt"></label>
-      <label>When<input name="when" maxlength="100" placeholder="e.g. 1987-02-26"></label>
-      <label>Date to match<select name="mode"><option value="published">Publication date</option>
-      <option value="mentioned">Dates mentioned in the article</option></select></label>
-      <label>Where · Place name<input name="where" maxlength="120" placeholder="e.g. New York"></label>
-    </div>
-    <details id="radius"><summary>Filter by coordinates</summary>
-      <div class="filters">
-        <label>Latitude<input name="lat" inputmode="decimal" placeholder="40.7128"></label>
-        <label>Longitude<input name="lon" inputmode="decimal" placeholder="-74.0060"></label>
-        <label>Radius in km<input name="km" inputmode="decimal" placeholder="25"></label>
-      </div>
-      <p>Coordinates are approximate locations of places found in the article.</p>
-    </details>
-    <div class="actions"><button type="submit">Search archive</button>
-    <button type="button" id="example">Try the New York example</button></div>
-  </form>
-  <p id="status" role="status"></p>
-  <section id="results" aria-label="Search results"></section>
-  <nav aria-label="Results pages"><button id="previous" disabled>Previous</button>
-  <button id="next" disabled>Next</button></nav>
-  <footer>Yousef, Saad, and Nsralla · <a href="https://doi.org/10.24432/C52G6M">Reuters-21578, Distribution 1.0</a></footer>
-</main>
-` + '<script>(' + browser.toString() + ')();</script>';
-
-function serve() {
+async function serve() {
+  const template = await fs.readFile(path.join(__dirname, 'web', 'index.html'), 'utf8');
+  const html = template.replace('<!-- app-script -->', '<script>(' + browser.toString() + ')();</script>');
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
     const send = (status, data) => {
@@ -462,8 +455,8 @@ function serve() {
     };
     if (req.method !== 'GET') return send(405, { error: 'This route accepts GET requests' });
     if (url.pathname === '/') {
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      return res.end(HTML);
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+      return res.end(html);
     }
     if (url.pathname !== '/api/search') return send(404, { error: 'Page not found' });
 
