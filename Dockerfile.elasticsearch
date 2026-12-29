@@ -1,0 +1,12 @@
+FROM docker.elastic.co/elasticsearch/elasticsearch:8.19.17
+USER root
+RUN if ! command -v setpriv >/dev/null; then \
+      if command -v apt-get >/dev/null; then \
+        apt-get update && apt-get install -y --no-install-recommends util-linux && rm -rf /var/lib/apt/lists/*; \
+      else \
+        microdnf install -y util-linux-core && microdnf clean all; \
+      fi; \
+    fi
+COPY --chmod=755 railway-elasticsearch.sh /usr/local/bin/railway-elasticsearch
+ENTRYPOINT ["/bin/tini", "--", "/usr/local/bin/railway-elasticsearch"]
+CMD ["eswrapper"]
