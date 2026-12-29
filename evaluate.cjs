@@ -1,7 +1,7 @@
 'use strict';
 const fs = require('node:fs/promises');
 const {randomInt} = require('node:crypto');
-const {es,ranked,searchIndex,placeKey,gazetteer,topPlaces,timeline,suggest} = require('./atlas.cjs');
+const {ALIAS,es,ranked,searchIndex,placeKey,gazetteer,topPlaces,timeline,suggest} = require('./atlas.cjs');
 
 const queries = [
   ['cocoa harvest','February 1987','Brazil'],['oil prices OPEC','last week of March 1987','Persian Gulf'],
@@ -42,14 +42,14 @@ function geographic(docs,g) {
 }
 
 async function prepare(dir) {
-  const count=await es('/reuters-atlas/_count');
+  const count=await es('/'+ALIAS+'/_count');
   requireValid(count.count===21578,'Rebuild all 21,578 articles first');
   const ids=Array.from({length:21578},(_,i)=>i+1);
   for (let i=0;i<500;i++) {
     const j=randomInt(i,ids.length);
     [ids[i],ids[j]]=[ids[j],ids[i]];
   }
-  const sample=(await es('/reuters-atlas/_mget','POST',{ids:ids.slice(0,500).map(String)})).docs.map(d=>d._source);
+  const sample=(await es('/'+ALIAS+'/_mget','POST',{ids:ids.slice(0,500).map(String)})).docs.map(d=>d._source);
   requireValid(sample.every(Boolean),'Missing sample document');
   const records=[],articles={},runs=[];
   for (const [i,[q,when,where]] of queries.entries()) {
@@ -70,7 +70,7 @@ async function prepare(dir) {
   const temporal=sample.slice(0,50).map(({id,title,body,published})=>({id,title,body,published,gold:null}));
   const evidence={sample:sample.map(d=>d.id),geo:geographic(sample,gazetteer()),runs,
     predicted:Object.fromEntries(sample.slice(0,50).map(d=>[d.id,d.mentions])),
-    analyzer:await es('/reuters-atlas/_analyze','POST',{field:'body',text:'Showers continued throughout the week in <b>Bahia</b>'}),
+    analyzer:await es('/'+ALIAS+'/_analyze','POST',{field:'body',text:'Showers continued throughout the week in <b>Bahia</b>'}),
     places:await topPlaces(),timeline:await timeline(new URLSearchParams()),
     filteredTimeline:await timeline(new URLSearchParams({q:'crude oil',where:'Persian Gulf'})),
     suggestions:await Promise.all(['co','coc','cocao','opec oil'].map(suggest))};

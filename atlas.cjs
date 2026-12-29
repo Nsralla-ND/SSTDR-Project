@@ -5,6 +5,7 @@ const path = require('node:path');
 const http = require('node:http');
 const { gunzipSync } = require('node:zlib');
 const { randomUUID } = require('node:crypto');
+const { setTimeout: delay } = require('node:timers/promises');
 const chrono = { parse: (...args) => require('chrono-node').parse(...args) };
 const nlp = text => require('compromise')(text);
 const entities = {amp:'&',lt:'<',gt:'>',quot:'"',apos:"'"};
@@ -16,7 +17,8 @@ const decodeHTML = text => text.replace(/&(amp|lt|gt|quot|apos|#\d+|#x[\da-f]+);
 const indexDefinition = require('./elasticsearch-index.json');
 
 const ES = (process.env.ELASTICSEARCH_URL || 'http://127.0.0.1:9200').replace(/\/+$/, '');
-const ALIAS = 'reuters-atlas';
+const ALIAS = process.env.ATLAS_INDEX || 'reuters-atlas';
+const INDEX_PREFIX = ALIAS + '-v2-';
 const TOTAL = 21578;
 const UCI = 'https://archive.ics.uci.edu/ml/machine-learning-databases/reuters21578-mld/reuters21578.tar.gz';
 const FILES = Array.from({ length: 22 }, (_, n) => 'reut2-' + String(n).padStart(3, '0') + '.sgm');
@@ -283,8 +285,14 @@ function enrich(doc,g) {
 
 let encoder;
 async function vectors(texts) {
-  encoder ||= import('@huggingface/transformers').then(({pipeline})=>
-    pipeline('feature-extraction','Xenova/all-MiniLM-L6-v2',{dtype:'q8',device:'cpu'}));
+  encoder ||= import('@huggingface/transformers').then(({pipeline})=>{
+    const options = {dtype:'q8',device:'cpu'};
+    if (process.env.ONNX_THREADS) {
+      options.session_options = {intraOpNumThreads:Number(process.env.ONNX_THREADS),interOpNumThreads:1};
+    }
+    if (process.env.MODEL_CACHE_DIR) options.cache_dir = process.env.MODEL_CACHE_DIR;
+    return pipeline('feature-extraction','Xenova/all-MiniLM-L6-v2',options);
+  });
   const result = await (await encoder)(texts,{pooling:'mean',normalize:true});
   const values = result.tolist();
   assert.ok(values.length===texts.length && values.every(v=>v.length===384 && v.every(Number.isFinite)));
@@ -341,8 +349,12 @@ async function es(endpoint, method = 'GET', data) {
     });
   } catch { throw new Error('Elasticsearch is unavailable. Check ELASTICSEARCH_URL and wait for the service to start.'); }
   const result = await response.json();
-  if (!response.ok) throw new Error('Elasticsearch ' + response.status + ' — ' +
-    (result.error?.reason || result.error?.type || 'request failed'));
+  if (!response.ok) {
+    const error = new Error('Elasticsearch ' + response.status + ' — ' +
+      (result.error?.reason || result.error?.type || 'request failed'));
+    error.status = response.status;
+    throw error;
+  }
   return result;
 }
 
@@ -361,14 +373,17 @@ async function ingest(input) {
 
   const gazetteer = makeGazetteer(require('all-the-cities'));
   await vectors(['Reuters']);
-  const index = ALIAS + '-v2-' + randomUUID();
+  const index = INDEX_PREFIX + randomUUID();
+  const embeddingBatch = Number(process.env.EMBED_BATCH_SIZE || 16);
+  assert.ok(Number.isInteger(embeddingBatch) && embeddingBatch >= 1 && embeddingBatch <= 32,
+    'EMBED_BATCH_SIZE must be an integer from 1 to 32');
   await es('/' + index, 'PUT', indexDefinition);
   const coverage = { published: 0, mentioned: 0, place: 0, coordinates: 0, searchableText: 0 };
   for (let i = 0; i < docs.length; i += 500) {
     const lines = [];
     const batch = docs.slice(i,i+500).map(d=>enrich(d,gazetteer)).sort((a,b)=>a.body.length-b.body.length);
-    for (let k=0;k<batch.length;k+=16) {
-      const chunk = batch.slice(k,k+16).filter(d=>d.title || d.body);
+    for (let k=0;k<batch.length;k+=embeddingBatch) {
+      const chunk = batch.slice(k,k+embeddingBatch).filter(d=>d.title || d.body);
       if (!chunk.length) continue;
       const embeddings = await vectors(chunk.map(d=>d.title+' '+d.body));
       chunk.forEach((d,j)=>{d.content_vector=embeddings[j];});
@@ -393,7 +408,7 @@ async function ingest(input) {
   const count = await es('/' + index + '/_count');
   assert.equal(count.count, TOTAL);
   const previous = await es('/_alias/'+ALIAS).catch(e=>{
-    if (!e.message.includes('404')) throw e;
+    if (e.status !== 404) throw e;
     return {};
   });
   const aliased = await es('/_aliases', 'POST', {
@@ -405,7 +420,8 @@ async function ingest(input) {
   assert.equal(aliased.acknowledged, true);
   assert.equal((await es('/' + ALIAS + '/_count')).count, TOTAL);
   for (const name of Object.keys(previous)) {
-    if (/^reuters-atlas-v2-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(name) &&
+    if (name.startsWith(INDEX_PREFIX) &&
+        /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(name.slice(INDEX_PREFIX.length)) &&
         Object.keys(previous[name].aliases || {}).length===1 && name!==index) {
       const aliases = await es('/'+name+'/_alias');
       if (!Object.keys(aliases[name].aliases).length) await es('/'+name,'DELETE');
@@ -840,16 +856,39 @@ async function verify() {
   console.log('Live Elasticsearch checks passed on 21,578 articles.');
 }
 
+async function start() {
+  const deadline = Date.now() + 90000;
+  while (true) {
+    try {
+      const health = await es('/_cluster/health?wait_for_status=yellow&timeout=3s');
+      if (!health.timed_out) break;
+    } catch (error) {
+      if (error.status && error.status !== 503) throw error;
+    }
+    if (Date.now() >= deadline) throw new Error('Elasticsearch did not become ready within 90 seconds');
+    await delay(2000);
+  }
+  try {
+    assert.equal((await es('/' + ALIAS + '/_count')).count, TOTAL);
+  } catch (error) {
+    if (error.status !== 404) throw error;
+    await ingest(process.env.REUTERS_SOURCE);
+  }
+  await verify();
+  return serve();
+}
+
 async function main() {
   switch (process.argv[2]) {
     case 'index': return ingest(process.argv[3]);
     case 'serve': return serve();
     case 'test': return unitTests();
     case 'verify': return verify();
-    default: console.log('Usage: node atlas.cjs index [SGML folder or TAR.GZ] | serve | test | verify');
+    case 'start': return start();
+    default: console.log('Usage: node atlas.cjs index [SGML folder or TAR.GZ] | serve | test | verify | start');
   }
 }
 
 
-module.exports = {parseSGML,publication,sourceFiles,makeGazetteer,locate,placeKey,enrich,timeMentions,searchWindow,query,ranked,searchIndex,es,gazetteer,topPlaces,timeline,suggest};
+module.exports = {ALIAS,parseSGML,publication,sourceFiles,makeGazetteer,locate,placeKey,enrich,timeMentions,searchWindow,query,ranked,searchIndex,es,gazetteer,topPlaces,timeline,suggest,vectors};
 if (require.main === module) main().catch(error => { console.error(error.message); process.exitCode = 1; });

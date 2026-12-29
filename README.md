@@ -4,6 +4,8 @@ Yousef, Saed, and Nsralla
 
 Reuters Atlas searches Reuters-21578 by keyword, date, and place. This version adds title suggestions, meaning-based search, a map of the most-mentioned places, and a daily article chart.
 
+**[Open the live demo](https://reuters-atlas-production.up.railway.app/?example=new-york)**. It opens with the New York debt search.
+
 ## Run from the raw SGML files
 
 Install Node.js 22+ and Docker with Compose. From this branch's repository root:
@@ -30,7 +32,7 @@ The importer checks all 21,578 IDs, builds a fresh index from [elasticsearch-ind
 - Expand **Archive analytics** for the top places and daily chart. The top-places list describes the whole index. The timeline follows the submitted filters.
 - Click **Try the Salvador example** and change the date mode to see the difference between a date in an article and its publication date.
 
-The earlier Railway deployment serves the original search app. Use this branch's local app for the revised demo.
+You can run these examples on Railway or on your local build.
 
 ## Evaluation
 
