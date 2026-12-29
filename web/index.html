@@ -89,6 +89,9 @@
     @media (min-width: 520px) and (max-width: 780px) {
       .filters > .field-stack { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     }
+  #analytics { margin: 32px 0; padding: 22px; background: white; border: 1px solid var(--border); }
+    #analytics canvas {width:100%;height:auto;background:#f5f6fb}
+    #analytics li {line-height:1.65}
   </style>
 </head>
 <body>
@@ -114,7 +117,8 @@
           <button class="text-button" type="button" id="clear-filters">Clear filters</button>
         </div>
         <div class="field-stack">
-          <label>Keywords<input name="q" maxlength="240" placeholder="e.g. oil prices"></label>
+          <label>Keywords<input name="q" list="titles" autocomplete="off" maxlength="240" placeholder="e.g. oil prices"></label>
+          <datalist id="titles"></datalist>
           <label>Place name<input name="where" maxlength="120" placeholder="e.g. New York"></label>
           <label>Date or date range
             <input name="when" maxlength="100" placeholder="e.g. 1987-02" aria-describedby="date-hint">
@@ -127,6 +131,7 @@
             </select>
           </label>
         </div>
+        <label>Time and place<select name="strict"><option value="0">Rank by proximity</option><option value="1">Require exact filters</option></select></label>
         <details id="radius" class="radius">
           <summary>Filter by coordinates</summary>
           <div class="field-stack">
@@ -150,6 +155,18 @@
         </nav>
       </section>
     </div>
+    <details id="analytics">
+      <summary>Top places and daily article counts</summary>
+      <p id="analytics-status" role="status"></p>
+      <h2>Top places across the archive</h2>
+      <canvas id="map" width="960" height="480" aria-label="World map of the most frequently mentioned places"></canvas>
+      <div class="workspace"><div><h3>Extracted places</h3><ol id="places"></ol></div>
+      <div><h3>Reuters labels</h3><ol id="labels"></ol></div></div>
+      <h2>Daily articles matching the filters</h2>
+      <p>The chart uses keyword and date filters, with a 500 km radius for known places unless you enter coordinates. Move over a bar to see its count.</p>
+      <canvas id="chart" width="960" height="220" aria-label="Daily publication counts"></canvas>
+      <output id="day"></output>
+    </details>
   </main>
   <footer>
     <div class="wrap">
