@@ -65,12 +65,14 @@ async function prepare(dir) {
     }
     runs.push(run);
     records.push({query:i+1,q,when,where,grades:Object.fromEntries([...pool].sort((a,b)=>a-b).map(id=>[id,null])),analysis:''});
+    console.log('Prepared Q'+(i+1)+' / '+queries.length+' ('+pool.size+' articles to judge)');
   }
   const temporal=sample.slice(0,50).map(({id,title,body,published})=>({id,title,body,published,gold:null}));
   const evidence={sample:sample.map(d=>d.id),geo:geographic(sample,gazetteer()),runs,
     predicted:Object.fromEntries(sample.slice(0,50).map(d=>[d.id,d.mentions])),
     analyzer:await es('/reuters-atlas/_analyze','POST',{field:'body',text:'Showers continued throughout the week in <b>Bahia</b>'}),
     places:await topPlaces(),timeline:await timeline(new URLSearchParams()),
+    filteredTimeline:await timeline(new URLSearchParams({q:'crude oil',where:'Persian Gulf'})),
     suggestions:await Promise.all(['co','coc','cocao','opec oil'].map(suggest))};
   await fs.mkdir(dir);
   await write(dir+'/evidence.json',evidence);

@@ -1,19 +1,12 @@
 # Reuters Atlas live demo
 
-Use this walkthrough for the last three minutes of the 10-minute presentation.
+Use the revised local build. Run `node atlas.cjs verify` before class, then start `node atlas.cjs serve`. Leave the browser open at http://127.0.0.1:8080.
 
-## Before class
-
-1. Start Elasticsearch and build the index using the [README](../README.md).
-2. Run `node atlas.cjs verify`. Expect `Live Elasticsearch checks passed on 21,578 articles.`
-3. Run `node atlas.cjs serve` and open [the search page](http://127.0.0.1:8080) in a browser tab.
-
-## During the presentation
-
-| Time | Action | What to point out |
+| Time | What to do | What to say |
 | --- | --- | --- |
-| 7:00–8:05 | Click **Try the New York example** and open the extraction details for #26. | The query uses a keyword, a publication date, a place name and a 25 km radius. Show how the result exposes place sources and coordinates. |
-| 8:05–9:25 | Search `cocoa` with place `Salvador`, date `1987-02-22` and all three radius fields blank. Run it in **Dates mentioned in the article**, then switch to **Publication date** and search again. | Article #1 belongs in the first search. Its text describes a February 22 event, and its publication date is February 26. |
-| 9:25–10:00 | Show the verification result in the terminal. | The count checks the corpus rebuild. The five known-answer cases check specific inclusions and exclusions. |
+| 7:00–7:35 | Type `co`, then `coc`, then `cocao` in **Keywords**. | “We wait for three characters. Fuzzy matching can still suggest BAHIA COCOA REVIEW when I mistype cocoa.” |
+| 7:35–8:35 | Search `oil prices OPEC`, date `last week of March 1987`, place `Persian Gulf`. Leave **Rank by proximity** selected. | “The text matches by words and meaning. Dates and locations add to the score as they get closer.” |
+| 8:35–9:15 | Expand **Archive analytics**. Point to the place list and the date chart. | “Top places count articles across the index. The chart counts articles per publication day for this search.” |
+| 9:15–10:00 | Open the Salvador example. Switch to **Publication date** and search again. | “Article #1 mentions February 22. It was published February 26, so it drops out when we change the date mode.” |
 
-If the browser is unavailable during the demo, use `node atlas.cjs verify` and the two scenarios on the final slide. The [New York screenshot](new-york-demo.png) shows the first result from the live run.
+Keep the mapping and `atlas.cjs` open in separate tabs for code questions. Look for `suggest()`, `ranked()`, `topPlaces()`, and `timeline()`.

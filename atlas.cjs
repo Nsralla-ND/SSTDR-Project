@@ -15,7 +15,7 @@ const decodeHTML = text => text.replace(/&(amp|lt|gt|quot|apos|#\d+|#x[\da-f]+);
 });
 const indexDefinition = require('./elasticsearch-index.json');
 
-const ES = 'http://127.0.0.1:9200';
+const ES = (process.env.ELASTICSEARCH_URL || 'http://127.0.0.1:9200').replace(/\/+$/, '');
 const ALIAS = 'reuters-atlas';
 const TOTAL = 21578;
 const UCI = 'https://archive.ics.uci.edu/ml/machine-learning-databases/reuters21578-mld/reuters21578.tar.gz';
@@ -234,6 +234,7 @@ function locate(name,g,context=new Set(),cityFirst=false) {
   if (name==='persian gulf') return { point:{lat:26.5,lon:52} };
   if (name==='bahia') return { country:'BR',point:{lat:-12.29,lon:-41.7} };
   if (name==='georgia' && context.has('US')) return { country:'US',point:{lat:32.68,lon:-83.22} };
+  if (name==='washington' && !context.has('GB')) return { country:'US',point:{lat:38.9072,lon:-77.0369} };
   const list = g.cities.get(name) || [];
   const local = list.find(c=>context.has(c.country));
   const nation = g.countries.get(name);
@@ -338,7 +339,7 @@ async function es(endpoint, method = 'GET', data) {
       headers: data === undefined ? {} : { 'Content-Type': ndjson ? 'application/x-ndjson' : 'application/json' },
       body: data === undefined ? undefined : ndjson ? data : JSON.stringify(data)
     });
-  } catch { throw new Error('Elasticsearch is unavailable at http://127.0.0.1:9200. Check that it is running and ready.'); }
+  } catch { throw new Error('Elasticsearch is unavailable. Check ELASTICSEARCH_URL and wait for the service to start.'); }
   const result = await response.json();
   if (!response.ok) throw new Error('Elasticsearch ' + response.status + ' — ' +
     (result.error?.reason || result.error?.type || 'request failed'));
@@ -497,23 +498,27 @@ async function suggest(value) {
   const input = value.trim().slice(0,240);
   if (input.length<3) return [];
   const r = await searchIndex({size:10,_source:['title'],collapse:{field:'title.keyword'},
-    query:{bool:{should:[
-      {match:{'title.autocomplete':{query:input,operator:'and',fuzziness:'AUTO'}}},
-      {match:{'title.autocomplete':{query:input,operator:'and',boost:4}}},
-      {match:{title:{query:input,fuzziness:'AUTO',operator:'and'}}}
-    ],minimum_should_match:1}}});
+    sort:[{_score:'desc'},{id:'asc'}],
+    query:{dis_max:{queries:[
+      {constant_score:{filter:{match:{'title.autocomplete':{query:input,operator:'and'}}},boost:2}},
+      {constant_score:{filter:{match:{'title.autocomplete':{query:input,operator:'and',fuzziness:'AUTO'}}},boost:1}},
+      {constant_score:{filter:{match:{title:{query:input,fuzziness:'AUTO',operator:'and'}}},boost:1}}
+    ]}}});
   return r.hits.hits.map(h=>h._source.title);
 }
 
 async function topPlaces() {
   const r = await searchIndex({size:0,aggs:{
     geo:{nested:{path:'locations'},aggs:{names:{terms:{field:'locations.name',size:10},aggs:{
-      articles:{reverse_nested:{}}, center:{geo_centroid:{field:'locations.point'}}
+      articles:{reverse_nested:{}},
+      center:{geo_centroid:{field:'locations.point'}},
+      countries:{terms:{field:'locations.country',size:1},aggs:{center:{geo_centroid:{field:'locations.point'}}}}
     }}}},
     labels:{terms:{field:'places',size:10}}
   }});
   const a = r.aggregations;
-  return {places:a.geo.names.buckets.map(b=>({name:b.key,count:b.articles.doc_count,point:b.center.location})),
+  return {places:a.geo.names.buckets.map(b=>({name:b.key,count:b.articles.doc_count,
+      point:b.countries.buckets[0]?.center.location || b.center.location})),
     labels:a.labels.buckets.map(b=>({name:b.key,count:b.doc_count}))};
 }
 
@@ -756,7 +761,7 @@ async function serve() {
   });
   server.on('error', error => { console.error(error.message); process.exitCode = 1; });
   const port = Number(process.env.PORT || 8080);
-  server.listen(port,'127.0.0.1',()=>console.log('Open http://127.0.0.1:'+port));
+  server.listen(port,process.env.HOST || '127.0.0.1',()=>console.log('Reuters Atlas is listening on port '+port));
 }
 
 function unitTests() {
@@ -778,6 +783,8 @@ function unitTests() {
   assert.equal(doc.published, '1987-02-26T15:01:01.790Z');
   assert.equal(publication('31-FEB-1987 15:01:01'), null);
   const enriched = enrich(doc, makeGazetteer(require('all-the-cities')));
+  assert.equal(locate('washington', gazetteer()).country, 'US');
+  assert.equal(locate('washington', gazetteer(), new Set(['GB'])).country, 'GB');
   assert.ok(enriched.mentions.some(m => m.text === 'yesterday' && m.gte.startsWith('1987-02-25')));
   assert.ok(enriched.placeKeys.includes('united states') && enriched.placeKeys.includes('new york'));
   assert.ok(enriched.points.some(p => Math.abs(p.lat - 40.71) < 0.1 && Math.abs(p.lon + 74) < 0.15));
@@ -816,10 +823,15 @@ async function verify() {
   const tokens = await es('/'+ALIAS+'/_analyze','POST',{field:'body',text:'Showers continued throughout the week in <b>Bahia</b>'});
   console.log(tokens.tokens.map(t=>t.token));
   assert.deepEqual(await suggest('co'),[]);
-  for (const q of ['coc','cocao']) assert.ok((await suggest(q)).some(t=>/COCOA/i.test(t)));
+  for (const q of ['coc','cocao']) {
+    const titles = await suggest(q);
+    assert.ok(titles.includes('BAHIA COCOA REVIEW'), 'Missing BAHIA COCOA REVIEW for '+q);
+  }
   assert.ok((await suggest('opec oil')).length);
   assert.equal((await topPlaces()).places.length,10);
-  assert.equal((await timeline(new URLSearchParams())).length,237);
+  const days = await timeline(new URLSearchParams());
+  assert.equal(days.length,237);
+  assert.equal(days.reduce((sum,[,count])=>sum+count,0),TOTAL);
   for (const [q,when,where] of require('./evaluate.cjs').queries.slice(0,5)) {
     const r = await searchIndex(await ranked(new URLSearchParams({q,when,where})));
     assert.equal(r.hits.hits.length,10);
