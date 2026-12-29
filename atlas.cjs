@@ -403,7 +403,7 @@ async function ingest(input, interrupted = null) {
     const lines = [];
     let sourceBatch = docs.slice(i,i+500);
     if (interrupted) {
-      const existing = await es('/'+index+'/_mget','POST',{ids:sourceBatch.map(d=>String(d.id)),_source:false});
+      const existing = await es('/'+index+'/_mget?_source=false','POST',{ids:sourceBatch.map(d=>String(d.id))});
       sourceBatch = sourceBatch.filter((_,slot)=>!existing.docs[slot].found);
       if (!sourceBatch.length) continue;
     }
