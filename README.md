@@ -4,6 +4,8 @@ Reuters Atlas is our Information Retrieval project. It searches the Reuters-2157
 
 Yousef, Saed and Nsralla
 
+**[Open the live demo](https://reuters-atlas-production.up.railway.app/?example=new-york)**. It opens with the New York debt search ready to try.
+
 ## Rebuild the index
 
 Install Node.js 22 or later and Docker with Compose. Run these commands from the repository root.
