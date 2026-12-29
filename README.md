@@ -1,51 +1,37 @@
 # Reuters Atlas
 
-Reuters Atlas is our Information Retrieval project. It searches the Reuters-21578 newswire archive by keyword, date and place.
-
-Yousef, Saed and Nsralla
-
-**[Open the live demo](https://reuters-atlas-production.up.railway.app/?example=new-york)**.
-
-## Rebuild the index
-
-Install Node.js 22 or later and Docker with Compose. Run these commands from the repository root.
+Node.js 22+, npm and Elasticsearch 8.19.17. Use a separate local cluster for this revision. The old hosted demo runs a different build.
 
 ```sh
 docker compose up -d --wait
-npm ci
+npm install
 node atlas.cjs test
-```
-
-Download the [Reuters-21578 archive from UCI](https://archive.ics.uci.edu/ml/machine-learning-databases/reuters21578-mld/reuters21578.tar.gz). Extract it into a folder named `reuters21578` in the repository root. The folder should directly contain all 22 files, from `reut2-000.sgm` through `reut2-021.sgm`.
-
-```sh
-node atlas.cjs index ./reuters21578
+node atlas.cjs index ../corpus
 node atlas.cjs verify
 node atlas.cjs serve
 ```
 
-You can also run `node atlas.cjs index /path/to/reuters21578.tar.gz` or omit the path to download the archive during indexing. The build reads the [index settings and mapping](elasticsearch-index.json) and should finish with 21,578 articles. Once it finishes, `verify` checks the document count and five searches. Later, start Elasticsearch and run `node atlas.cjs serve` to reuse the existing index.
+Open http://127.0.0.1:8080. On Windows use npm.cmd if PowerShell blocks npm. Put the 22 extracted Reuters-21578 Distribution 1.0 SGML files in ../corpus, pass their folder as the index argument or omit the argument to download the UCI archive. The first embedding run downloads Xenova/all-MiniLM-L6-v2. npm install creates a new lockfile. The original lockfile does not cover the revised dependencies.
 
-Open [Reuters Atlas](http://127.0.0.1:8080). Elasticsearch is available locally at [port 9200](http://127.0.0.1:9200).
+Rebuilding creates a fresh index, checks the count and swaps the reuters-atlas alias. After a successful swap the importer removes only superseded v2 UUID indices that have no remaining aliases. Back up any data you want to retain first.
 
-### Windows without Docker
+## Evaluation
 
-Download the Elasticsearch 8.19.17 Windows ZIP. From the extracted Elasticsearch folder, run this line in PowerShell and leave that window open.
+Run node evaluate.cjs prepare once per new evaluation directory. An optional second argument after prepare or score selects the directory. The default is evaluation. Preparation never overwrites an existing directory.
 
-```powershell
-.\bin\elasticsearch.bat --% -Ecluster.name=reuters-atlas -Ediscovery.type=single-node -Enetwork.host=127.0.0.1 -Ehttp.port=9200 -Expack.security.enabled=false
-```
+Use articles.json to judge the ID-sorted pool for each of the 15 queries in judgments.json. Assign 0 for irrelevant, 1 for partly relevant or 2 for fully relevant to the supplied terms, time and place. Write analysis for at least three failed queries, explaining what differed between A and D and why. Keep the ID keys intact.
 
-Once port 9200 responds, return to the repository in a second terminal. Run the same setup above starting at `npm ci`. Use `npm.cmd ci` if PowerShell blocks the npm script.
+For each of the 50 temporal articles, replace gold with an array of manually identified expressions. Use [] only after reviewing an article with no date expressions. Each entry uses the original text and inclusive UTC bounds, for example {"text":"February 22","gte":"1987-02-22T00:00:00.000Z","lte":"1987-02-22T23:59:59.999Z"}. Complete the labels before looking at evidence.json.
 
+Run node evaluate.cjs score to create results.json. Evidence contains the sampled IDs, extraction predictions, country errors, analyzer tokens, rankings, autocomplete checks, daily counts and top places. Transfer actual measurements and failure analyses to the report before submission. The current PDF and slides mark unverified results.
 
+## Sources
 
+- Reuters-21578, Distribution 1.0, D. Lewis, UCI, https://doi.org/10.24432/C52G6M. Research and teaching use only.
+- Elasticsearch 8.19 https://www.elastic.co/guide/en/elasticsearch/reference/8.19/
+- https://www.npmjs.com/package/chrono-node and https://www.npmjs.com/package/compromise
+- https://www.npmjs.com/package/all-the-cities
+- https://huggingface.co/Xenova/all-MiniLM-L6-v2 and https://huggingface.co/docs/transformers.js
+- QGIS 3.44.15 world_map.gpkg, countries and states_provinces layers, Natural Earth. GDAL simplified display boundaries and computed country centroids. Modern coordinates are approximations for historical places.
 
-## Submission files
-
-- [Elasticsearch mapping and settings](elasticsearch-index.json)
-- [Project report](docs/Reuters-Atlas-Report.pdf)
-- [Presentation slides](docs/Reuters-Atlas-Presentation.pptx)
-- [Live demo steps](docs/live-demo.md)
-
-Corpus: [Reuters-21578 Text Categorization Collection, UCI Machine Learning Repository](https://doi.org/10.24432/C52G6M).
+Codex assisted with this revision, tests and documentation.
