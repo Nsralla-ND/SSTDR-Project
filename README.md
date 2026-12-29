@@ -4,7 +4,7 @@ Reuters Atlas is our Information Retrieval project. It searches the Reuters-2157
 
 Yousef, Saed and Nsralla
 
-**[Open the live demo](https://reuters-atlas-production.up.railway.app/?example=new-york)**. It opens with the New York debt search ready to try.
+**[Open the live demo](https://reuters-atlas-production.up.railway.app/?example=new-york)**.
 
 ## Rebuild the index
 
@@ -38,12 +38,8 @@ Download the Elasticsearch 8.19.17 Windows ZIP. From the extracted Elasticsearch
 
 Once port 9200 responds, return to the repository in a second terminal. Run the same setup above starting at `npm ci`. Use `npm.cmd ci` if PowerShell blocks the npm script.
 
-## Try two searches
 
-- **New York debt.** Click **Try the New York example**. It searches for `debt` on February 26, 1987, in New York with a 25 km radius. Open Reuters article #26 to see its place evidence.
-- **Cocoa in Salvador.** Clear the radius fields and search for `cocoa`, place `Salvador`, and date `1987-02-22`. Article #1 appears under **Dates mentioned in the article**. Switch to **Publication date** and it drops out because Reuters published it on February 26.
 
-![New York debt search showing Reuters article 26 as the first result](docs/new-york-demo.png)
 
 ## Submission files
 
