@@ -19,6 +19,7 @@ const indexDefinition = require('./elasticsearch-index.json');
 const ES = (process.env.ELASTICSEARCH_URL || 'http://127.0.0.1:9200').replace(/\/+$/, '');
 const ALIAS = process.env.ATLAS_INDEX || 'reuters-atlas';
 const INDEX_PREFIX = ALIAS + '-v2-';
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const TOTAL = 21578;
 const UCI = 'https://archive.ics.uci.edu/ml/machine-learning-databases/reuters21578-mld/reuters21578.tar.gz';
 const FILES = Array.from({ length: 22 }, (_, n) => 'reut2-' + String(n).padStart(3, '0') + '.sgm');
@@ -288,7 +289,8 @@ async function vectors(texts) {
   encoder ||= import('@huggingface/transformers').then(({pipeline})=>{
     const options = {dtype:'q8',device:'cpu'};
     if (process.env.ONNX_THREADS) {
-      options.session_options = {intraOpNumThreads:Number(process.env.ONNX_THREADS),interOpNumThreads:1};
+      options.session_options = {intraOpNumThreads:Number(process.env.ONNX_THREADS),interOpNumThreads:1,
+        enableCpuMemArena:false,enableMemPattern:false};
     }
     if (process.env.MODEL_CACHE_DIR) options.cache_dir = process.env.MODEL_CACHE_DIR;
     return pipeline('feature-extraction','Xenova/all-MiniLM-L6-v2',options);
@@ -358,7 +360,21 @@ async function es(endpoint, method = 'GET', data) {
   return result;
 }
 
-async function ingest(input) {
+function isGeneration(name) {
+  return name.startsWith(INDEX_PREFIX) && UUID_PATTERN.test(name.slice(INDEX_PREFIX.length));
+}
+
+async function findInterruptedIndex() {
+  const indexes = await es('/_cat/indices/'+INDEX_PREFIX+'*?format=json&h=index,store.size&bytes=b&s=store.size:desc');
+  for (const {index} of indexes) {
+    if (!isGeneration(index)) continue;
+    const aliases = await es('/'+index+'/_alias');
+    if (!Object.keys(aliases[index].aliases).length) return index;
+  }
+  return null;
+}
+
+async function ingest(input, interrupted = null) {
   const cluster = await es('/');
   if (!cluster.version?.number?.startsWith('8.')) throw new Error('Start Elasticsearch 8 first');
   const files = await sourceFiles(input);
@@ -373,15 +389,25 @@ async function ingest(input) {
 
   const gazetteer = makeGazetteer(require('all-the-cities'));
   await vectors(['Reuters']);
-  const index = INDEX_PREFIX + randomUUID();
+  const index = interrupted || INDEX_PREFIX + randomUUID();
   const embeddingBatch = Number(process.env.EMBED_BATCH_SIZE || 16);
   assert.ok(Number.isInteger(embeddingBatch) && embeddingBatch >= 1 && embeddingBatch <= 32,
     'EMBED_BATCH_SIZE must be an integer from 1 to 32');
-  await es('/' + index, 'PUT', indexDefinition);
+  if (!interrupted) await es('/' + index, 'PUT', indexDefinition);
+  else {
+    await es('/' + index + '/_refresh', 'POST');
+    console.log('Resuming index with '+(await es('/'+index+'/_count')).count+' articles');
+  }
   const coverage = { published: 0, mentioned: 0, place: 0, coordinates: 0, searchableText: 0 };
   for (let i = 0; i < docs.length; i += 500) {
     const lines = [];
-    const batch = docs.slice(i,i+500).map(d=>enrich(d,gazetteer)).sort((a,b)=>a.body.length-b.body.length);
+    let sourceBatch = docs.slice(i,i+500);
+    if (interrupted) {
+      const existing = await es('/'+index+'/_mget','POST',{ids:sourceBatch.map(d=>String(d.id)),_source:false});
+      sourceBatch = sourceBatch.filter((_,slot)=>!existing.docs[slot].found);
+      if (!sourceBatch.length) continue;
+    }
+    const batch = sourceBatch.map(d=>enrich(d,gazetteer)).sort((a,b)=>a.body.length-b.body.length);
     for (let k=0;k<batch.length;k+=embeddingBatch) {
       const chunk = batch.slice(k,k+embeddingBatch).filter(d=>d.title || d.body);
       if (!chunk.length) continue;
@@ -420,15 +446,14 @@ async function ingest(input) {
   assert.equal(aliased.acknowledged, true);
   assert.equal((await es('/' + ALIAS + '/_count')).count, TOTAL);
   for (const name of Object.keys(previous)) {
-    if (name.startsWith(INDEX_PREFIX) &&
-        /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(name.slice(INDEX_PREFIX.length)) &&
+    if (isGeneration(name) &&
         Object.keys(previous[name].aliases || {}).length===1 && name!==index) {
       const aliases = await es('/'+name+'/_alias');
       if (!Object.keys(aliases[name].aliases).length) await es('/'+name,'DELETE');
     }
   }
   console.log('Indexed count',count.count);
-  console.log('Search index ready. Articles with each field:', coverage);
+  console.log(interrupted ? 'Field coverage for articles added in this run:' : 'Search index ready. Articles with each field:', coverage);
 }
 
 function query(args) {
@@ -872,7 +897,8 @@ async function start() {
     assert.equal((await es('/' + ALIAS + '/_count')).count, TOTAL);
   } catch (error) {
     if (error.status !== 404) throw error;
-    await ingest(process.env.REUTERS_SOURCE);
+    const interrupted = process.env.ATLAS_RESUME === '1' ? await findInterruptedIndex() : null;
+    await ingest(process.env.REUTERS_SOURCE, interrupted);
   }
   await verify();
   return serve();
