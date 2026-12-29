@@ -2,22 +2,169 @@
   "settings": {
     "number_of_shards": 1,
     "number_of_replicas": 0,
-    "refresh_interval": "-1"
+    "refresh_interval": "-1",
+    "max_ngram_diff": 12,
+    "analysis": {
+      "filter": {
+        "prefix": {
+          "type": "edge_ngram",
+          "min_gram": 3,
+          "max_gram": 15
+        },
+        "english_stop": {
+          "type": "stop",
+          "stopwords": "_english_"
+        },
+        "minimum": {
+          "type": "length",
+          "min": 3
+        },
+        "porter": {
+          "type": "stemmer",
+          "language": "porter"
+        }
+      },
+      "analyzer": {
+        "content_en": {
+          "type": "custom",
+          "char_filter": [
+            "html_strip"
+          ],
+          "tokenizer": "standard",
+          "filter": [
+            "lowercase",
+            "english_stop",
+            "minimum",
+            "porter"
+          ]
+        },
+        "prefix_en": {
+          "type": "custom",
+          "tokenizer": "standard",
+          "filter": [
+            "lowercase",
+            "prefix"
+          ]
+        }
+      }
+    }
   },
   "mappings": {
     "dynamic": "strict",
     "properties": {
-      "id": { "type": "integer" },
-      "title": { "type": "text", "analyzer": "english" },
-      "body": { "type": "text", "analyzer": "english" },
-      "rawDate": { "type": "keyword", "index": false },
-      "dateline": { "type": "keyword", "index": false },
-      "published": { "type": "date" },
-      "mentioned": { "type": "date_range" },
-      "placeKeys": { "type": "keyword" },
-      "points": { "type": "geo_point" },
-      "mentions": { "type": "object", "enabled": false },
-      "locations": { "type": "object", "enabled": false }
+      "id": {
+        "type": "integer"
+      },
+      "title": {
+        "type": "text",
+        "analyzer": "english",
+        "fields": {
+          "keyword": {
+            "type": "keyword"
+          },
+          "autocomplete": {
+            "type": "text",
+            "analyzer": "prefix_en",
+            "search_analyzer": "standard"
+          }
+        }
+      },
+      "body": {
+        "type": "text",
+        "analyzer": "content_en"
+      },
+      "authors": {
+        "type": "nested",
+        "properties": {
+          "first_name": {
+            "type": "keyword"
+          },
+          "last_name": {
+            "type": "keyword"
+          },
+          "email": {
+            "type": "keyword"
+          }
+        }
+      },
+      "places": {
+        "type": "keyword"
+      },
+      "topics": {
+        "type": "keyword"
+      },
+      "rawDate": {
+        "type": "keyword",
+        "index": false
+      },
+      "dateline": {
+        "type": "keyword",
+        "index": false
+      },
+      "published": {
+        "type": "date"
+      },
+      "date_source": {
+        "type": "keyword"
+      },
+      "mentioned": {
+        "type": "date_range"
+      },
+      "mentions": {
+        "type": "nested",
+        "properties": {
+          "text": {
+            "type": "text",
+            "analyzer": "english"
+          },
+          "gte": {
+            "type": "date"
+          },
+          "lte": {
+            "type": "date"
+          }
+        }
+      },
+      "placeKeys": {
+        "type": "keyword"
+      },
+      "points": {
+        "type": "geo_point"
+      },
+      "geopoint": {
+        "type": "geo_point"
+      },
+      "geopoint_source": {
+        "type": "keyword"
+      },
+      "locations": {
+        "type": "nested",
+        "properties": {
+          "name": {
+            "type": "keyword",
+            "fields": {
+              "text": {
+                "type": "text",
+                "analyzer": "english"
+              }
+            }
+          },
+          "sources": {
+            "type": "keyword"
+          },
+          "point": {
+            "type": "geo_point"
+          },
+          "country": {
+            "type": "keyword"
+          }
+        }
+      },
+      "content_vector": {
+        "type": "dense_vector",
+        "dims": 384,
+        "index": false
+      }
     }
   }
 }
