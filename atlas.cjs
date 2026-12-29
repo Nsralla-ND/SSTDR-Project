@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const http = require('node:http');
+const { setTimeout: delay } = require('node:timers/promises');
 const { gunzipSync } = require('node:zlib');
 const { randomUUID } = require('node:crypto');
 const chrono = require('chrono-node');
@@ -11,7 +12,7 @@ const cities = require('all-the-cities');
 const { decodeHTML } = require('entities');
 const indexDefinition = require('./elasticsearch-index.json');
 
-const ES = 'http://127.0.0.1:9200';
+const ES = (process.env.ELASTICSEARCH_URL || 'http://127.0.0.1:9200').replace(/\/+$/, '');
 const ALIAS = 'reuters-atlas';
 const TOTAL = 21578;
 const UCI = 'https://archive.ics.uci.edu/ml/machine-learning-databases/reuters21578-mld/reuters21578.tar.gz';
@@ -226,17 +227,24 @@ async function sourceFiles(input) {
 
 async function es(endpoint, method = 'GET', data) {
   const ndjson = typeof data === 'string';
+  const headers = {};
+  if (data !== undefined) headers['Content-Type'] = ndjson ? 'application/x-ndjson' : 'application/json';
+  if (process.env.ELASTICSEARCH_API_KEY) headers.Authorization = 'ApiKey ' + process.env.ELASTICSEARCH_API_KEY;
   let response;
   try {
     response = await fetch(ES + endpoint, {
       method, signal: AbortSignal.timeout(60000),
-      headers: data === undefined ? {} : { 'Content-Type': ndjson ? 'application/x-ndjson' : 'application/json' },
+      headers,
       body: data === undefined ? undefined : ndjson ? data : JSON.stringify(data)
     });
-  } catch { throw new Error('Elasticsearch is unavailable at http://127.0.0.1:9200. Check that it is running and ready.'); }
+  } catch { throw new Error('Elasticsearch is unavailable. Check that the configured service is running and ready.'); }
   const result = await response.json();
-  if (!response.ok) throw new Error('Elasticsearch ' + response.status + ' — ' +
-    (result.error?.reason || result.error?.type || 'request failed'));
+  if (!response.ok) {
+    const error = new Error('Elasticsearch ' + response.status + ' — ' +
+      (result.error?.reason || result.error?.type || 'request failed'));
+    error.status = response.status;
+    throw error;
+  }
   return result;
 }
 
@@ -473,7 +481,9 @@ async function serve() {
     }
   });
   server.on('error', error => { console.error(error.message); process.exitCode = 1; });
-  server.listen(8080, '127.0.0.1', () => console.log('Open http://127.0.0.1:8080'));
+  const port = Number(process.env.PORT || 8080);
+  const host = process.env.HOST || '127.0.0.1';
+  server.listen(port, host, () => console.log('Reuters Atlas is listening on port ' + port));
 }
 
 function unitTests() {
@@ -521,13 +531,36 @@ async function verify() {
   console.log('Live Elasticsearch checks passed on 21,578 articles.');
 }
 
+async function start() {
+  const deadline = Date.now() + 90000;
+  while (true) {
+    try {
+      const health = await es('/_cluster/health?wait_for_status=yellow&timeout=3s');
+      if (!health.timed_out) break;
+    } catch (error) {
+      if (error.status && error.status !== 503) throw error;
+    }
+    if (Date.now() >= deadline) throw new Error('Elasticsearch did not become ready within 90 seconds');
+    await delay(2000);
+  }
+  try {
+    assert.equal((await es('/' + ALIAS + '/_count')).count, TOTAL);
+  } catch (error) {
+    if (error.status !== 404) throw error;
+    await ingest();
+  }
+  await verify();
+  return serve();
+}
+
 async function main() {
   switch (process.argv[2]) {
     case 'index': return ingest(process.argv[3]);
     case 'serve': return serve();
     case 'test': return unitTests();
     case 'verify': return verify();
-    default: console.log('Usage: node atlas.cjs index [SGML folder or TAR.GZ] | serve | test | verify');
+    case 'start': return start();
+    default: console.log('Usage: node atlas.cjs index [SGML folder or TAR.GZ] | serve | test | verify | start');
   }
 }
 if (require.main === module) main().catch(error => { console.error(error.message); process.exitCode = 1; });
